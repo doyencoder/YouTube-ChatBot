@@ -102,9 +102,16 @@
         });
         const data = await res.json();
         const out = data.output || data;
-        vectorStoreId = out.vectorStoreId || "";
+        if (out.error || !out.vectorStoreId) {
+          vectorStoreId = "";
+          setStatus(out.message || out.error || "Index failed");
+          return;
+        }
+        vectorStoreId = out.vectorStoreId;
         currentVideoId = vid;
-        setStatus(`Video ${vid} added`);
+        messages.length = 0;
+        renderMessages();
+        setStatus(out.message || `Video ${vid} added`);
       } catch (err) {
         setStatus("Index error");
       }

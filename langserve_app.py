@@ -78,13 +78,12 @@ def _validate_keys() -> None:
 
 def _get_embeddings() -> HuggingFaceEndpointEmbeddings:
     return HuggingFaceEndpointEmbeddings(
-        model="sentence-transformers/all-MiniLM-L6-v2"
+        model="sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
     )
 
 
 def _get_llm() -> ChatGoogleGenerativeAI:
     return ChatGoogleGenerativeAI(model="gemini-3-flash-preview")
-
 
 def _content_to_text(content: Any) -> str:
     if content is None:
@@ -113,12 +112,29 @@ def index_video(inputs: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("videoId is required")
 
     api = YouTubeTranscriptApi()
+    transcript_list = None
+    used_hindi = False
     try:
-        transcript_list = api.fetch(video_id, languages=["en"])
+        transcript_list = api.fetch(video_id, languages=["hi"])
+        used_hindi = True
     except TranscriptsDisabled as exc:
         return {"error": "transcripts_disabled", "message": str(exc)}
+    except Exception:
+        # Fall back to English if Hindi is unavailable
+        transcript_list = None
+
+    if transcript_list is None:
+        try:
+            transcript_list = api.fetch(video_id, languages=["en"])
+            used_hindi = False
+        except TranscriptsDisabled as exc:
+            return {"error": "transcripts_disabled", "message": str(exc)}
+
+    if transcript_list is None:
+        return {"error": "no_transcript", "message": "No transcript found in Hindi or English"}
 
     transcript = " ".join(_chunk_text(chunk) for chunk in transcript_list)
+    info_msg = "Hindi transcript used" if used_hindi else "English transcript used"
 
     splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
     docs = splitter.create_documents([transcript])
@@ -134,6 +150,7 @@ def index_video(inputs: Dict[str, Any]) -> Dict[str, Any]:
         "vectorStoreId": store_id,
         "chunkCount": len(docs),
         "transcriptSample": transcript[:500],
+        "message": info_msg,
     }
 
 
