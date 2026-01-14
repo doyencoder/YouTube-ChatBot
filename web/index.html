@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube RAG Chat</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="shell">
+    <div class="hero">
+      <h1>YouTube ChatBot</h1>
+      <p>Add a YouTube link, we'll load the transcript, then you can chat about the video with AI-powered insights.</p>
+    </div>
+    <div class="panels">
+      <div class="card">
+        <label for="videoId">YouTube Video URL or ID</label>
+        <input id="videoId" placeholder="Paste a YouTube link or video id" />
+        <div class="row" style="margin-top:10px;">
+          <button id="btnIndex">Add Video</button>
+          <button class="secondary" id="btnClear">Clear</button>
+        </div>
+        <div class="status" id="status" style="display:none;"></div>
+      </div>
+      <div class="card chat-box">
+        <div class="messages" id="messages"></div>
+        <div class="row">
+          <input id="question" placeholder="Ask about this video" />
+          <button id="btnSend">Send</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const BASE = "http://localhost:8000";
+    const videoIdEl = document.getElementById("videoId");
+    const statusEl = document.getElementById("status");
+    const messagesEl = document.getElementById("messages");
+    const questionEl = document.getElementById("question");
+    let vectorStoreId = "";
+    let currentVideoId = "";
+    const messages = [];
+
+    const setStatus = (t) => {
+      statusEl.textContent = t;
+      statusEl.style.display = t ? 'block' : 'none';
+    };
+
+    const escapeHtml = (str) => str
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+
+    const formatText = (str) => {
+      const escaped = escapeHtml(str);
+      const withBullets = escaped.replace(/^\*\s+/gm, "• ").replace(/^-\s+/gm, "• ");
+      const withoutBold = withBullets.replace(/\*\*(.+?)\*\*/g, "$1");
+      const paragraphs = withoutBold.split(/\n\n+/).map(p => p.replace(/\n/g, "<br>"));
+      return paragraphs.map(p => `<p>${p}</p>`).join("");
+    };
+
+    const renderMessages = () => {
+      messagesEl.innerHTML = messages.map(m => {
+        const content = m.isLoading 
+          ? `<div class="loading-dots"><span>●</span><span>●</span><span>●</span></div>` 
+          : formatText(m.text);
+        return `
+          <div class="msg ${m.role} ${m.isLoading ? 'loading' : ''}">
+            <div class="role">${m.role}</div>
+            <div>${content}</div>
+          </div>
+        `;
+      }).join("");
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    };
+
+    const getVideoId = (val) => {
+      if (!val) return "";
+      try {
+        const u = new URL(val);
+        if (u.hostname.includes("youtube.com")) return u.searchParams.get("v") || "";
+        if (u.hostname === "youtu.be") return u.pathname.replace("/", "");
+      } catch (e) {
+        return val; // raw id
+      }
+      return val;
+    };
+
+    document.getElementById("btnIndex").onclick = async () => {
+      const vid = getVideoId(videoIdEl.value.trim());
+      if (!vid) { setStatus("Enter a video id"); return; }
+      setStatus("Indexing...");
+      try {
+        const res = await fetch(`${BASE}/routines/index/invoke`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ input: { videoId: vid } })
+        });
+        const data = await res.json();
+        const out = data.output || data;
+        vectorStoreId = out.vectorStoreId || "";
+        currentVideoId = vid;
+        setStatus(`Video ${vid} added`);
+      } catch (err) {
+        setStatus("Index error");
+      }
+    };
+
+    document.getElementById("btnClear").onclick = () => {
+      vectorStoreId = "";
+      currentVideoId = "";
+      messages.length = 0;
+      renderMessages();
+      setStatus("");
+    };
+
+    const ask = async () => {
+      const q = questionEl.value.trim();
+      if (!q) return;
+      if (!vectorStoreId) { setStatus("Index first"); return; }
+      messages.push({ role: "user", text: q });
+      messages.push({ role: "assistant", text: "Generating response...", isLoading: true });
+      renderMessages();
+      questionEl.value = "";
+      setStatus("Answering...");
+      try {
+        const res = await fetch(`${BASE}/routines/chat/invoke`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ input: { vectorStoreId, message: q } })
+        });
+        const data = await res.json();
+        const out = data.output || data;
+        messages.pop(); // remove loading message
+        messages.push({ role: "assistant", text: out.answer || "(no answer)" });
+        renderMessages();
+        setStatus("");
+      } catch (err) {
+        messages.pop(); // remove loading message
+        messages.push({ role: "assistant", text: "Error: Unable to get response" });
+        renderMessages();
+        setStatus("Chat error");
+      }
+    };
+
+    document.getElementById("btnSend").onclick = ask;
+    questionEl.addEventListener("keydown", (e) => { if (e.key === "Enter") ask(); });
+  </script>
+</body>
+</html>
